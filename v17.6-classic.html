@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Merry Christmas · 圣诞树</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:100%;height:100%;overflow:hidden;background:#04060f}
+  body{font-family:"Songti SC","STSong","PingFang SC","Microsoft YaHei",serif;-webkit-tap-highlight-color:transparent}
+  #stage{position:fixed;inset:0;display:block;width:100%;height:100%}
+
+  .vignette{
+    position:fixed;inset:0;pointer-events:none;
+    background:
+      radial-gradient(120% 80% at 50% 6%, rgba(58,92,168,.10), transparent 62%),
+      radial-gradient(110% 90% at 50% 52%, transparent 42%, rgba(0,0,0,.58) 100%);
+  }
+
+  .ui{
+    position:fixed;left:0;right:0;bottom:0;
+    padding:0 22px calc(34px + env(safe-area-inset-bottom));
+    display:flex;flex-direction:column;align-items:center;
+    gap:9px;pointer-events:none;text-align:center;
+  }
+  .title{
+    font-family:"Cinzel","Optima","Songti SC",Georgia,serif;
+    font-weight:700;
+    font-size:clamp(17px,4.6vw,50px);
+    letter-spacing:.12em;
+    line-height:1.1;
+    background:linear-gradient(180deg,#fffdf3 0%,#ffe9b0 40%,#f3c471 72%,#b8842f 100%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    animation:breathe 5.5s ease-in-out infinite;
+    text-indent:.12em;
+    white-space:nowrap;
+  }
+  @keyframes breathe{
+    0%,100%{filter:drop-shadow(0 0 12px rgba(255,196,110,.26)) drop-shadow(0 0 34px rgba(255,160,60,.12))}
+    50%{filter:drop-shadow(0 0 22px rgba(255,206,130,.5)) drop-shadow(0 0 56px rgba(255,170,70,.24))}
+  }
+  .sub{
+    font-size:clamp(10px,2.5vw,13px);
+    letter-spacing:.46em;text-indent:.46em;
+    color:rgba(222,234,255,.58);
+    font-weight:300;
+  }
+  .rule{width:clamp(80px,22vw,170px);height:1px;background:linear-gradient(90deg,transparent,rgba(255,214,150,.5),transparent)}
+  .foot{
+    position:fixed;left:0;right:0;bottom:calc(10px + env(safe-area-inset-bottom));
+    display:flex;justify-content:space-between;align-items:center;
+    padding:0 18px;font-size:10px;letter-spacing:.18em;
+    color:rgba(184,204,236,.3);
+    font-family:"Optima","Songti SC",Georgia,serif;pointer-events:none;
+  }
+  .hint{
+    position:fixed;left:50%;top:calc(20px + env(safe-area-inset-top));transform:translateX(-50%);
+    font-size:11px;letter-spacing:.3em;text-indent:.3em;
+    color:rgba(206,224,255,.4);
+    animation:fade 6s ease-in-out infinite;pointer-events:none;white-space:nowrap;
+  }
+  @keyframes fade{0%,100%{opacity:.26}50%{opacity:.66}}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div class="vignette"></div>
+<div class="hint">轻点屏幕 · 点亮一场雪</div>
+<div class="ui">
+  <div class="title">Merry Christmas</div>
+  <div class="rule"></div>
+  <div class="sub">圣 诞 快 乐</div>
+</div>
+<div class="foot"><span>CHRISTMAS TREE</span><span>V17.6</span></div>
+
+<script>
+(function(){
+  "use strict";
+
+  var cv = document.getElementById('stage');
+  var ctx = cv.getContext('2d');
+  var W = 0, H = 0, DPR = 1;
+
+  function rnd(a,b){ return a + Math.random()*(b-a); }
+  function pick(a){ return a[(Math.random()*a.length)|0]; }
+
+  var PALETTE = ['255,240,198','255,204,112','255,110,120','120,200,255','140,255,180','255,158,208'];
+  var BAG = [];
+  ['255,240,198','255,204,112','255,110,120','120,200,255','140,255,180','255,158,208']
+    .forEach(function(c, i){ var w=[4,3,1,1,1,1][i]; for(var k=0;k<w;k++) BAG.push(c); });
+
+  var sprites = {};
+  function makeSprite(rgb){
+    var S = 96, s = document.createElement('canvas');
+    s.width = s.height = S;
+    var c = s.getContext('2d');
+    var g = c.createRadialGradient(S/2,S/2,0,S/2,S/2,S/2);
+    g.addColorStop(0.00,'rgba(255,255,255,0.98)');
+    g.addColorStop(0.10,'rgba('+rgb+',0.96)');
+    g.addColorStop(0.26,'rgba('+rgb+',0.42)');
+    g.addColorStop(0.52,'rgba('+rgb+',0.10)');
+    g.addColorStop(1.00,'rgba('+rgb+',0)');
+    c.fillStyle = g; c.fillRect(0,0,S,S);
+    return s;
+  }
+  PALETTE.forEach(function(c){ sprites[c] = makeSprite(c); });
+  sprites['255,232,180'] = makeSprite('255,232,180');
+
+  /* ---------- 场景参数 ---------- */
+  var TREE_H = 540, TREE_R = 200, TURNS = 8, FOV = 1000, CAM_Z = 760;
+  var zoom = 1, cx = 0, originY = 0;
+  var rot = 0, rotTarget = 0, tilt = 0, tiltTarget = 0;
+
+  var lights = [], foliage = [], baubles = [], gifts = [], snow = [], stars = [], sparks = [];
+
+  function coneRadius(t){ return TREE_R * Math.pow(t, 1.06) * (1 + 0.05*Math.sin(t*Math.PI*9)); }
+
+  function buildTree(){
+    lights.length = 0; foliage.length = 0; baubles.length = 0; gifts.length = 0;
+
+    // 主螺旋灯带
+    var N = 760;
+    for(var i=0;i<N;i++){
+      var t = 1 - i/N;
+      var a = t*TURNS*Math.PI*2 + rnd(-0.02,0.02);
+      var r = coneRadius(t);
+      lights.push({
+        x: Math.cos(a)*r, z: Math.sin(a)*r, y: -TREE_H/2 + t*TREE_H + rnd(-2,2),
+        rgb: Math.random() < 0.55 ? '255,204,112' : '255,240,198',
+        size: rnd(0.55,1.1), tw: rnd(0,6.283), sp: rnd(0.8,1.9), base: rnd(0.5,0.95)
+      });
+    }
+
+    // 树身散落彩灯
+    for(var j=0;j<260;j++){
+      var t2 = Math.pow(Math.random(), 0.7);
+      var a2 = Math.random()*Math.PI*2;
+      var r2 = coneRadius(t2) * rnd(0.5,1.0);
+      lights.push({
+        x: Math.cos(a2)*r2, z: Math.sin(a2)*r2, y: -TREE_H/2 + t2*TREE_H,
+        rgb: pick(BAG), size: rnd(0.5,1.2),
+        tw: rnd(0,6.283), sp: rnd(0.6,2.2), base: rnd(0.4,0.85)
+      });
+    }
+
+    // 枝叶微粒
+    for(var k=0;k<700;k++){
+      var t3 = Math.pow(Math.random(), 0.6);
+      var a3 = Math.random()*Math.PI*2;
+      var r3 = coneRadius(t3) * rnd(0.1,1.0);
+      foliage.push({x:Math.cos(a3)*r3, z:Math.sin(a3)*r3, y:-TREE_H/2 + t3*TREE_H,
+                    size:rnd(0.7,1.7), a:rnd(0.10,0.34)});
+    }
+
+    // 挂球
+    var COLORS = ['206,44,62','222,168,58','70,164,232','228,104,166','150,232,190'];
+    for(var m=0;m<30;m++){
+      var t4 = rnd(0.12,0.93), a4 = t4*TURNS*Math.PI*2, rr = coneRadius(t4)*1.01;
+      baubles.push({x:Math.cos(a4)*rr, z:Math.sin(a4)*rr, y:-TREE_H/2 + t4*TREE_H + 5,
+                    r:rnd(5,8.5), col:pick(COLORS)});
+    }
+
+    // 礼盒
+    [{x:-112,w:46,h:36,c:'184,44,56'},{x:44,w:56,h:40,c:'40,112,186'},
+     {x:86,w:36,h:30,c:'206,156,50'},{x:-164,w:32,h:26,c:'34,140,106'}]
+      .forEach(function(g){ gifts.push({x:g.x, z:rnd(-20,60), w:g.w, h:g.h, c:g.c}); });
+  }
+
+  function buildSky(){
+    stars.length = 0;
+    for(var i=0;i<140;i++) stars.push({x:Math.random(), y:Math.random()*0.72, r:rnd(0.4,1.4), tw:rnd(0,6.28), sp:rnd(0.3,1.2)});
+  }
+
+  function buildSnow(){
+    snow.length = 0;
+    var n = Math.max(80, Math.min(170, Math.round(W*H/12000)));
+    for(var i=0;i<n;i++) snow.push({x:Math.random()*W, y:Math.random()*H, r:rnd(0.6,2.0),
+      vy:rnd(0.4,1.3), sway:rnd(0.3,1.0), ph:rnd(0,6.28), a:rnd(0.2,0.7)});
+  }
+
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+
+    // 给底部标题留空间
+    var groundY = H * (W > H ? 0.78 : 0.795);
+    var titleSpace = H * (W > H ? 0.16 : 0.18);
+    var maxH = groundY - titleSpace;
+    zoom = Math.min(maxH / (TREE_H*1.06), (W*0.92) / (TREE_R*2.05));
+    zoom = Math.max(0.4, Math.min(2.2, zoom));
+
+    cx = W/2;
+    originY = groundY - (TREE_H/2)*zoom;   // 世界 y=0 的屏幕位置
+    buildSnow();
+  }
+
+  /* ---------- 投影 ---------- */
+  var P = {x:0,y:0,z:0,s:1};
+  function project(px,py,pz){
+    var c = Math.cos(rot), s = Math.sin(rot);
+    var x1 =  px*c + pz*s, z1 = -px*s + pz*c;
+    var c2 = Math.cos(tilt), s2 = Math.sin(tilt);
+    var y1 = py*c2 + z1*s2, z2 = -py*s2 + z1*c2;
+    var k = (FOV + CAM_Z) / (FOV + CAM_Z + z2);   // z=0 处 k=1，保持整体尺寸可控
+    P.x = cx + x1*k*zoom;
+    P.y = originY + y1*k*zoom;
+    P.z = z2; P.s = k;
+    return P;
+  }
+
+  var tNow = 0;
+
+  function drawSky(){
+    var g = ctx.createRadialGradient(cx, H*0.16, 0, cx, H*0.62, Math.max(W,H)*1.05);
+    g.addColorStop(0,'#0a1128');
+    g.addColorStop(0.45,'#060b1c');
+    g.addColorStop(1,'#03050d');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,W,H);
+
+    ctx.globalCompositeOperation = 'lighter';
+    for(var i=0;i<stars.length;i++){
+      var st = stars[i];
+      ctx.globalAlpha = 0.25 + 0.55*Math.abs(Math.sin(tNow*st.sp + st.tw));
+      ctx.fillStyle = 'rgba(200,222,255,1)';
+      ctx.beginPath(); ctx.arc(st.x*W, st.y*H, st.r, 0, 6.2832); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  function drawGround(){
+    var gy = originY + (TREE_H/2)*zoom + 4;
+    ctx.globalCompositeOperation = 'lighter';
+    var g = ctx.createRadialGradient(cx, gy, 0, cx, gy, 230*zoom);
+    g.addColorStop(0,'rgba(120,170,240,0.10)');
+    g.addColorStop(0.5,'rgba(70,120,200,0.05)');
+    g.addColorStop(1,'rgba(20,40,90,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.ellipse(cx, gy, 190*zoom, 34*zoom, 0, 0, 6.2832); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  function drawTreeBody(){
+    var pTop = project(0, -TREE_H/2 - 8, 0);
+    var pBot = project(0,  TREE_H/2, 0);
+    var rad = TREE_R*zoom*1.02;
+    var g = ctx.createLinearGradient(0, pTop.y, 0, pBot.y);
+    g.addColorStop(0,'rgba(30,86,66,0.00)');
+    g.addColorStop(0.4,'rgba(20,70,56,0.09)');
+    g.addColorStop(1,'rgba(10,40,34,0.20)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(pTop.x, pTop.y);
+    ctx.quadraticCurveTo(cx - rad*0.70, pBot.y - (pBot.y-pTop.y)*0.42, cx - rad, pBot.y - 4*zoom);
+    ctx.lineTo(cx + rad, pBot.y - 4*zoom);
+    ctx.quadraticCurveTo(cx + rad*0.70, pBot.y - (pBot.y-pTop.y)*0.42, pTop.x, pTop.y);
+    ctx.closePath(); ctx.fill();
+  }
+
+  var order = [];
+  function drawTree(){
+    order.length = 0;
+    var i, o, e;
+    for(i=0;i<foliage.length;i++){ o = project(foliage[i].x, foliage[i].y, foliage[i].z); order.push({t:0,x:o.x,y:o.y,s:o.s,z:o.z,d:foliage[i]}); }
+    for(i=0;i<lights.length;i++){ o = project(lights[i].x, lights[i].y, lights[i].z); order.push({t:1,x:o.x,y:o.y,s:o.s,z:o.z,d:lights[i]}); }
+    for(i=0;i<baubles.length;i++){ o = project(baubles[i].x, baubles[i].y, baubles[i].z); order.push({t:2,x:o.x,y:o.y,s:o.s,z:o.z,d:baubles[i]}); }
+    order.sort(function(a,b){ return a.z - b.z; });
+
+    for(i=0;i<order.length;i++){
+      e = order[i]; var d = e.d;
+      var depthA = 0.28 + 0.72*Math.min(1, (e.z + 420)/620);
+
+      if(e.t === 0){
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = d.a * depthA;
+        ctx.fillStyle = 'rgba(48,158,116,1)';
+        var rr = Math.max(0.35, d.size*e.s*zoom*1.2);
+        ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, 6.2832); ctx.fill();
+        continue;
+      }
+
+      if(e.t === 1){
+        var twk = 0.5 + 0.5*Math.sin(tNow*d.sp + d.tw);
+        var sz = (d.size*9 + 4) * e.s * zoom * (0.85 + 0.15*twk);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = d.base * (0.30 + 0.70*twk) * depthA * 0.85;
+        ctx.drawImage(sprites[d.rgb] || sprites['255,240,198'], e.x - sz/2, e.y - sz/2, sz, sz);
+        ctx.globalAlpha = d.base * (0.3 + 0.7*twk) * depthA * 0.55;
+        ctx.fillStyle = '#fffdf2';
+        var coreR = Math.max(0.45, sz*0.035);
+        ctx.beginPath(); ctx.arc(e.x, e.y, coreR, 0, 6.2832); ctx.fill();
+        continue;
+      }
+
+      var b = d, R = b.r*e.s*zoom;
+      if(R < 0.6) continue;
+      var rgb = b.col.split(',').map(Number);
+
+      // 球体
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = depthA;
+      ctx.fillStyle = 'rgba('+b.col+',1)';
+      ctx.beginPath(); ctx.arc(e.x, e.y, R, 0, 6.2832); ctx.fill();
+
+      // 明暗：边缘加深
+      var shade = ctx.createRadialGradient(e.x - R*0.25, e.y - R*0.28, R*0.1, e.x, e.y, R);
+      shade.addColorStop(0,'rgba(255,255,255,0.34)');
+      shade.addColorStop(0.45,'rgba(255,255,255,0)');
+      shade.addColorStop(0.8,'rgba(0,0,0,0)');
+      shade.addColorStop(1,'rgba(0,0,0,0.42)');
+      ctx.fillStyle = shade;
+      ctx.beginPath(); ctx.arc(e.x, e.y, R, 0, 6.2832); ctx.fill();
+
+      // 高光
+      ctx.globalAlpha = 0.9*depthA;
+      var hl = ctx.createRadialGradient(e.x - R*0.36, e.y - R*0.42, 0, e.x - R*0.36, e.y - R*0.42, R*0.46);
+      hl.addColorStop(0,'rgba(255,255,255,0.95)');
+      hl.addColorStop(1,'rgba(255,255,255,0)');
+      ctx.fillStyle = hl;
+      ctx.beginPath(); ctx.arc(e.x, e.y, R, 0, 6.2832); ctx.fill();
+
+      // 挂线
+      ctx.globalAlpha = 0.2*depthA;
+      ctx.strokeStyle = 'rgba(255,236,196,1)';
+      ctx.lineWidth = Math.max(0.5, R*0.07);
+      ctx.beginPath(); ctx.moveTo(e.x, e.y - R*0.9); ctx.lineTo(e.x, e.y - R*2.2); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  function drawStar(){
+    var p = project(0, -TREE_H/2 - 14, 0);
+    var pulse = 0.8 + 0.2*Math.sin(tNow*1.5);
+    var R = 62 * p.s * zoom * pulse;
+
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.5;
+    ctx.drawImage(sprites['255,232,180'], p.x - R*1.2, p.y - R*1.2, R*2.4, R*2.4);
+
+    var L = R*1.7;
+    ctx.globalAlpha = 0.7;
+    for(var i=0;i<4;i++){
+      ctx.save();
+      ctx.translate(p.x,p.y);
+      ctx.rotate(i*Math.PI/2 + Math.PI/4);
+      var lg = ctx.createLinearGradient(0,0,L,0);
+      lg.addColorStop(0,'rgba(255,250,228,0.9)');
+      lg.addColorStop(0.3,'rgba(255,224,156,0.24)');
+      lg.addColorStop(1,'rgba(255,200,110,0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.moveTo(0,-R*0.05); ctx.lineTo(L,0); ctx.lineTo(R*0.05,0);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+
+    // 五角星
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = 'rgba(255,238,182,0.95)';
+    var spikes = 5, outer = R*0.42, inner = R*0.18;
+    ctx.beginPath();
+    for(var k=0;k<spikes*2;k++){
+      var rad2 = (k%2===0) ? outer : inner;
+      var ang = -Math.PI/2 + k*Math.PI/spikes;
+      var sx = p.x + Math.cos(ang)*rad2, sy = p.y + Math.sin(ang)*rad2;
+      if(k===0) ctx.moveTo(sx,sy); else ctx.lineTo(sx,sy);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  }
+
+  function drawGifts(){
+    for(var i=0;i<gifts.length;i++){
+      var g = gifts[i];
+      var p = project(g.x, TREE_H/2 + 16, g.z);
+      var w = g.w*p.s*zoom, h = g.h*p.s*zoom;
+      if(w < 5) continue;
+      var x = p.x - w/2, y = p.y - h;
+      ctx.globalAlpha = 0.55 + 0.42*p.s;
+      var lg = ctx.createLinearGradient(x, y, x+w, y);
+      lg.addColorStop(0,'rgba('+g.c+',0.98)');
+      lg.addColorStop(0.5,'rgba(255,255,255,0.14)');
+      lg.addColorStop(0.55,'rgba('+g.c+',0.95)');
+      lg.addColorStop(1,'rgba('+g.c+',0.55)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(x,y,w,h);
+      // 顶部亮面
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.fillRect(x, y, w, Math.max(1, h*0.26));
+      // 丝带
+      ctx.fillStyle = 'rgba(255,228,150,0.55)';
+      ctx.fillRect(x + w*0.43, y, Math.max(1.5, w*0.13), h);
+      ctx.fillRect(x, y + h*0.42, w, Math.max(1.5, h*0.12));
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.14;
+      ctx.drawImage(sprites['255,232,180'], x + w/2 - w*0.5, y + h/2 - h*0.5, w, h);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawSnow(){
+    ctx.globalCompositeOperation = 'lighter';
+    for(var i=0;i<snow.length;i++){
+      var f = snow[i];
+      f.y += f.vy; f.ph += 0.012;
+      f.x += Math.sin(f.ph)*f.sway*0.6;
+      if(f.y > H+6){ f.y = -6; f.x = Math.random()*W; }
+      if(f.x < -8) f.x = W+8; else if(f.x > W+8) f.x = -8;
+      ctx.globalAlpha = f.a*0.8;
+      ctx.fillStyle = 'rgba(228,240,255,1)';
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.2832); ctx.fill();
+      if(f.r > 1.6){
+        ctx.globalAlpha = f.a*0.10;
+        ctx.beginPath(); ctx.arc(f.x, f.y, f.r*2.2, 0, 6.2832); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  }
+
+  function drawSparks(){
+    ctx.globalCompositeOperation = 'lighter';
+    for(var i=sparks.length-1;i>=0;i--){
+      var s = sparks[i];
+      s.vy += 0.55; s.x += s.vx; s.y += s.vy; s.vx *= 0.99; s.life -= 1;
+      if(s.life <= 0){ sparks.splice(i,1); continue; }
+      var a = s.life / s.max;
+      ctx.globalAlpha = a*0.85;
+      ctx.fillStyle = 'rgba('+s.rgb+',1)';
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r*a + 0.4, 0, 6.2832); ctx.fill();
+    }
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  }
+
+  var last = performance.now();
+  function loop(now){
+    var dt = Math.min(48, now - last); last = now;
+    tNow += dt/1000;
+
+    rot += (rotTarget + tNow*0.13 - rot) * 0.05;
+    tilt += (tiltTarget - tilt) * 0.045;
+
+    drawSky();
+    drawGround();
+    drawTreeBody();
+    drawGifts();
+    drawTree();
+    drawStar();
+    drawSnow();
+    drawSparks();
+
+    requestAnimationFrame(loop);
+  }
+
+  function burst(x,y){
+    for(var i=0;i<44;i++){
+      var a = Math.random()*Math.PI*2, sp = rnd(0.9,5.0);
+      sparks.push({x:x,y:y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-1.2,r:rnd(0.8,2.4),
+                   life:Math.round(rnd(40,80)),max:80,rgb:pick(BAG)});
+    }
+  }
+
+  window.addEventListener('pointerdown', function(e){ burst(e.clientX, e.clientY); }, {passive:true});
+  window.addEventListener('pointermove', function(e){
+    rotTarget  = (e.clientX / W - 0.5) * 0.7;
+    tiltTarget = (e.clientY / H - 0.5) * 0.18;
+  }, {passive:true});
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', function(){ setTimeout(resize, 220); });
+
+  resize(); buildTree(); buildSky();
+  requestAnimationFrame(function(t){ last = t; loop(t); });
+})();
+</script>
+</body>
+</html>
